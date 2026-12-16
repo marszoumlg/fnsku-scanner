@@ -297,7 +297,7 @@
 
     <div id="status" class="status" role="status" aria-live="polite" data-tone="muted">
       <span class="dot" aria-hidden="true"></span>
-      <span id="status-text">点击「启动摄像头」开始，或选择图片 / 文件夹</span>
+      <span id="status-text">点击「扫描」开始，或选择图片 / 文件夹</span>
     </div>
 
     <button id="btn-camera" class="btn primary full" type="button">
@@ -305,7 +305,7 @@
         <path d="M4 7h3l1.5-2h7L17 7h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/>
         <circle cx="12" cy="13" r="3.2"/>
       </svg>
-      <span id="btn-camera-label">启动摄像头</span>
+      <span id="btn-camera-label">扫描</span>
     </button>
 
     <div id="camera-actions" class="actions" hidden>
@@ -342,7 +342,7 @@
       </label>
     </div>
 
-    <p class="hint">只识别 Code 128 一维条码；以 X00 开头的 FNSKU 会显示对应的型号、SKU、公制、英制。其他码制或非 FNSKU 会被忽略。手机可用实时摄像头或单张图片，电脑可选择整个文件夹。</p>
+    <p class="hint">只识别 Code 128 一维条码；以 X00 开头的 FNSKU 会显示对应的型号、SKU、公制、英制。其他码制或非 FNSKU 会被忽略。手机可用实时扫描或单张图片，电脑可选择整个文件夹。</p>
   </section>
 
   <section class="card results-card">
@@ -359,7 +359,7 @@
     </div>
     <ul id="result-list" class="result-list" hidden></ul>
     <p id="empty-hint" class="empty-hint">扫描到的 FNSKU 会显示型号、SKU、公制、英制。</p>
-    <p class="result-note">相同码值只保留一次；复制和导出为 FNSKU 原始字符串。</p>
+    <p class="result-note">重复扫描会继续追加；同一标签持续对准镜头只记录一次。复制和导出为 FNSKU 原始字符串。</p>
   </section>
 
   <footer class="foot">
@@ -495,9 +495,10 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
 
   var VIDEO_MAX_WIDTH = 1280;
   var CAMERA_SCAN_INTERVAL = 120;
+  var CAMERA_REARM_MISSES = 2;
   var IMAGE_MAX_SIDE = 2000;
   var SCAN_PROMPT = '正在扫描 Code 128 条码…';
-  var INITIAL_PROMPT = '点击「启动摄像头」开始，或选择图片 / 文件夹';
+  var INITIAL_PROMPT = '点击「扫描」开始，或选择图片 / 文件夹';
   var PREPROCESS_MODES = ['adaptive', 'otsu', 'contrast'];
 
   var READ_OPTIONS = {
@@ -537,7 +538,8 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
 
   var zxingReady = false;
   var results = [];
-  var resultSet = new Set();
+  var cameraPresentCode = null;
+  var cameraMissCount = 0;
   var cameraStream = null;
   var cameraRunning = false;
   var cameraStarting = false;
@@ -837,7 +839,6 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
   }
 
   function addResult(code) {
-    resultSet.add(code);
     results.push(code);
     var info = BARCODE_DATA[code] || null;
 
@@ -890,8 +891,24 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
   }
 
   function handleCameraRaw(raw) {
-    if (!raw) { return; }
+    if (!raw) {
+      if (cameraPresentCode) {
+        cameraMissCount++;
+        if (cameraMissCount >= CAMERA_REARM_MISSES) {
+          cameraPresentCode = null;
+          cameraMissCount = 0;
+        }
+      }
+      return;
+    }
     if (!isFNSKU(raw)) {
+      if (cameraPresentCode) {
+        cameraMissCount++;
+        if (cameraMissCount >= CAMERA_REARM_MISSES) {
+          cameraPresentCode = null;
+          cameraMissCount = 0;
+        }
+      }
       var now = Date.now();
       if (raw === lastInvalid && now - lastInvalidAt < 1800) { return; }
       lastInvalid = raw;
@@ -899,9 +916,12 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
       setCameraStatus('非 FNSKU，已忽略：' + clip(raw, 36), 'bad');
       return;
     }
-    if (resultSet.has(raw)) { return; }
-    addResult(raw);
-    setCameraStatus('已添加 FNSKU：' + raw, 'ok');
+    cameraMissCount = 0;
+    if (raw !== cameraPresentCode) {
+      cameraPresentCode = raw;
+      addResult(raw);
+      setCameraStatus('已添加 FNSKU：' + raw, 'ok');
+    }
   }
 
   /* ---------- file decoding ---------- */
@@ -949,10 +969,6 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
         setStatus('非 FNSKU：' + clip(raw, 40), 'bad');
         return;
       }
-      if (resultSet.has(raw)) {
-        setStatus('重复，已忽略：' + raw, 'muted');
-        return;
-      }
       addResult(raw);
       setStatus('已添加 FNSKU：' + raw, 'ok');
     } catch (err) {
@@ -981,7 +997,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     stopCamera(true);
     updateCameraUI();
 
-    var stats = { added: 0, duplicate: 0, nonFnsku: 0, noCode: 0, error: 0 };
+    var stats = { added: 0, nonFnsku: 0, noCode: 0, error: 0 };
     try {
       for (var j = 0; j < images.length; j++) {
         var file = images[j];
@@ -1002,8 +1018,6 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
           var raw = result.text;
           if (!isFNSKU(raw)) {
             stats.nonFnsku++;
-          } else if (resultSet.has(raw)) {
-            stats.duplicate++;
           } else {
             addResult(raw);
             stats.added++;
@@ -1012,8 +1026,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
         await new Promise(function (resolve) { window.setTimeout(resolve, 0); });
       }
 
-      var summary = '文件夹扫描完成：新增 ' + stats.added + ' 个 FNSKU';
-      if (stats.duplicate) { summary += '，重复 ' + stats.duplicate + ' 个'; }
+      var summary = '文件夹扫描完成：识别到 ' + stats.added + ' 条 FNSKU';
       if (stats.nonFnsku) { summary += '，非 FNSKU ' + stats.nonFnsku + ' 个'; }
       if (stats.noCode) { summary += '，未识别 ' + stats.noCode + ' 张'; }
       if (stats.error) { summary += '，出错 ' + stats.error + ' 张'; }
@@ -1041,8 +1054,9 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
 
   function updateCameraUI() {
     els.btnCamera.disabled = cameraStarting || fileBusy || !zxingReady;
-    els.btnCameraLabel.textContent = cameraStarting ? '启动中…' : (cameraRunning ? '停止摄像头' : '启动摄像头');
+    els.btnCameraLabel.textContent = cameraStarting ? '启动中…' : (cameraRunning ? '关闭' : '扫描');
     els.btnCamera.classList.toggle('primary', !cameraRunning);
+    els.btnCamera.classList.toggle('danger', cameraRunning);
     els.cameraActions.hidden = !cameraRunning;
     els.btnFlip.disabled = fileBusy;
     els.btnTorch.disabled = fileBusy;
@@ -1143,8 +1157,8 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     window.clearTimeout(cameraMessageTimer);
     updateCameraUI();
     els.viewfinder.dataset.state = 'starting';
-    showPlaceholder(true, '正在启动摄像头…');
-    setStatus('正在启动摄像头…', 'muted');
+    showPlaceholder(true, '正在启动扫描…');
+    setStatus('正在启动扫描…', 'muted');
 
     try {
       var stream = await requestCameraStream();
@@ -1167,6 +1181,8 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
 
       cameraRunning = true;
       cameraStarting = false;
+      cameraPresentCode = null;
+      cameraMissCount = 0;
       els.viewfinder.dataset.state = 'running';
       showPlaceholder(false);
       setStatus(SCAN_PROMPT, 'scan');
@@ -1195,6 +1211,8 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     cameraSession++;
     cameraRunning = false;
     cameraStarting = false;
+    cameraPresentCode = null;
+    cameraMissCount = 0;
     window.clearTimeout(scanTimer);
     scanTimer = 0;
     window.clearTimeout(cameraMessageTimer);
@@ -1209,7 +1227,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     els.viewfinder.dataset.state = 'idle';
     showPlaceholder(true, '摄像头未开启');
     updateCameraUI();
-    if (!silent) { setStatus('摄像头已停止', 'muted'); }
+    if (!silent) { setStatus('扫描已关闭', 'muted'); }
   }
 
   function getVideoTrack() {
@@ -1270,6 +1288,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     if (!cameraRunning || !zxingReady) { return; }
     var session = cameraSession;
     var found = null;
+    var scanAttempted = false;
 
     try {
       var video = els.video;
@@ -1288,6 +1307,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
           }
           scanCtx.drawImage(video, 0, 0, w, h);
           var frame = scanCtx.getImageData(0, 0, w, h);
+          scanAttempted = true;
           found = pickCode128(await wasmReadImageData(frame, READ_OPTIONS));
           if (!found) {
             var variant = preprocessImageData(frame, 'adaptive');
@@ -1301,10 +1321,12 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
       // Keep scanning; a single failed frame should not stop the camera loop.
     }
 
-    if (found && cameraRunning && session === cameraSession) {
-      handleCameraRaw(found.text);
-    }
     if (cameraRunning && session === cameraSession) {
+      if (found) {
+        handleCameraRaw(found.text);
+      } else if (scanAttempted) {
+        handleCameraRaw('');
+      }
       scheduleNextScan();
     }
   }
@@ -1382,9 +1404,8 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
 
   function clearResults() {
     if (!results.length) { return; }
-    if (!window.confirm('确定清空已识别的 ' + results.length + ' 个 FNSKU？')) { return; }
+    if (!window.confirm('确定清空已识别的 ' + results.length + ' 条 FNSKU 记录？')) { return; }
     results.length = 0;
-    resultSet.clear();
     els.resultList.innerHTML = '';
     els.resultList.hidden = true;
     els.emptyHint.hidden = false;
