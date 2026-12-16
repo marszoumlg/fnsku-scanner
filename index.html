@@ -200,21 +200,40 @@
   }
   .result-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 12px; }
   .result-list {
-    list-style: none; margin: 0; padding: 0; max-height: 52vh;
-    overflow: auto; border: 1px solid var(--line); border-radius: 14px;
-    background: var(--mint-50);
+    list-style: none; margin: 0; padding: 0; max-height: 58vh;
+    overflow: auto; display: flex; flex-direction: column; gap: 10px;
   }
   .result-item {
-    display: flex; align-items: center; gap: 9px;
-    padding: 11px 13px; border-bottom: 1px solid var(--line);
-    color: var(--ink); font-family: ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
-    font-size: 15px; font-weight: 650; letter-spacing: .02em; overflow-wrap: anywhere;
+    display: block; padding: 12px 13px 13px;
+    border: 1px solid var(--line); border-radius: 14px;
+    background: var(--mint-50); color: var(--ink);
   }
-  .result-item:last-child { border-bottom: 0; }
-  .result-item::before {
+  .result-item.unmatched { border-color: #efdcc0; background: #fffbf4; }
+  .result-head { display: flex; align-items: center; gap: 8px; }
+  .result-code {
+    display: inline-flex; align-items: center; gap: 8px; min-width: 0;
+    color: var(--ink);
+    font-family: ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+    font-size: 15px; font-weight: 750; letter-spacing: .02em; overflow-wrap: anywhere;
+  }
+  .result-code::before {
     content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%;
     background: var(--green-500);
   }
+  .result-item.unmatched .result-code::before { background: #d79932; }
+  .result-fields {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px 14px; margin: 11px 0 0;
+  }
+  .result-field { min-width: 0; }
+  .result-field dt {
+    margin: 0 0 2px; color: #83958a; font-size: 11px; font-weight: 650; letter-spacing: .06em;
+  }
+  .result-field dd {
+    margin: 0; color: var(--ink); font-size: 14px; line-height: 1.45;
+    font-weight: 600; overflow-wrap: anywhere;
+  }
+  .result-missing { margin: 10px 0 0; color: #9a5b0a; font-size: 12.5px; line-height: 1.55; }
   .empty-hint {
     margin: 0; padding: 22px 12px; text-align: center;
     color: var(--muted); font-size: 14px;
@@ -253,7 +272,7 @@
       </svg>
     </div>
     <h1>FNSKU 扫描器</h1>
-    <p>仅识别 Code 128 · 只保留以 X00 开头的 FNSKU</p>
+    <p>仅识别 Code 128 · 扫描后显示型号、SKU、公制、英制</p>
   </header>
 
   <section class="card scan-card">
@@ -323,7 +342,7 @@
       </label>
     </div>
 
-    <p class="hint">只识别 Code 128 一维条码；以 X00 开头的结果会保留，其他码制或非 FNSKU 会被忽略。手机可用实时摄像头或单张图片，电脑可选择整个文件夹。</p>
+    <p class="hint">只识别 Code 128 一维条码；以 X00 开头的 FNSKU 会显示对应的型号、SKU、公制、英制。其他码制或非 FNSKU 会被忽略。手机可用实时摄像头或单张图片，电脑可选择整个文件夹。</p>
   </section>
 
   <section class="card results-card">
@@ -334,17 +353,17 @@
       </div>
     </div>
     <div class="result-actions">
-      <button id="btn-copy" class="btn small" type="button" disabled>复制全部</button>
+      <button id="btn-copy" class="btn small" type="button" disabled>复制 FNSKU</button>
       <button id="btn-export" class="btn small" type="button" disabled>导出 TXT</button>
       <button id="btn-clear" class="btn small danger" type="button" disabled>清空</button>
     </div>
     <ul id="result-list" class="result-list" hidden></ul>
-    <p id="empty-hint" class="empty-hint">还没有识别到 FNSKU。</p>
-    <p class="result-note">相同码值只保留一次。</p>
+    <p id="empty-hint" class="empty-hint">扫描到的 FNSKU 会显示型号、SKU、公制、英制。</p>
+    <p class="result-note">相同码值只保留一次；复制和导出为 FNSKU 原始字符串。</p>
   </section>
 
   <footer class="foot">
-    扫描引擎：zxing-wasm（ZXing-C++）· 仅 Code 128 · 识别在本机完成，不上传图片
+    扫描引擎：zxing-wasm（ZXing-C++）· 对照数据：亚马逊插销情况.xls · 仅 Code 128 · 识别在本机完成，不上传图片
   </footer>
 </div>
 
@@ -363,6 +382,116 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
 <script>
 (function () {
   'use strict';
+
+  // 条码对照数据，来源：亚马逊插销情况.xls（106 条）
+  var BARCODE_DATA = {
+    "X004TQHPFZ": {"model": "T1", "sku": "Vite_T1_0316_10_2pcs", "metric": "4.75 * 26", "imperial": "3/16 * 1.0"},
+    "X004TQAEGR": {"model": "T1", "sku": "Vite_T1_0316_15_2pcs", "metric": "4.75 * 38", "imperial": "3/16 * 1.5"},
+    "X004TQAIN1": {"model": "T1", "sku": "Vite_T1_0316_20_2pcs", "metric": "4.75 * 51", "imperial": "3/16 * 2.0"},
+    "X004TQ9GOD": {"model": "T1", "sku": "Vite_T1_0316_25_2pcs", "metric": "4.75 * 64", "imperial": "3/16 * 2.5"},
+    "X004TQE3LJ": {"model": "T1", "sku": "Vite_T1_0316_30_2pcs", "metric": "4.75 * 76", "imperial": "3/16 * 3.0"},
+    "X004PFK0RF": {"model": "T1", "sku": "Vite_T1_0104_10_2pcs", "metric": "6.3 * 26", "imperial": "1/4 * 1.0"},
+    "X004PFCX07": {"model": "T1", "sku": "Vite_T1_0104_15_2pcs", "metric": "6.3 * 38", "imperial": "1/4 * 1.5"},
+    "X004PFP5JD": {"model": "T1", "sku": "Vite_T1_0104_20_2pcs", "metric": "6.3 * 51", "imperial": "1/4 * 2.0"},
+    "X004PFHMK3": {"model": "T1", "sku": "Vite_T1_0104_25_2pcs", "metric": "6.3 * 64", "imperial": "1/4 * 2.5"},
+    "X004PFHKAZ": {"model": "T1", "sku": "Vite_T1_0104_30_2pcs", "metric": "6.3 * 76", "imperial": "1/4 * 3.0"},
+    "X0052TQ80L": {"model": "T1", "sku": "Vite_T1_0516_10_2pcs", "metric": "7.9 * 26", "imperial": "5/16 * 1.0"},
+    "X0052TQ801": {"model": "T1", "sku": "Vite_T1_0516_15_2pcs", "metric": "7.9 * 38", "imperial": "5/16 * 1.5"},
+    "X0052TQ80B": {"model": "T1", "sku": "Vite_T1_0516_20_2pcs", "metric": "7.9 * 51", "imperial": "5/16 * 2.0"},
+    "X0052TOREZ": {"model": "T1", "sku": "Vite_T1_0516_25_2pcs", "metric": "7.9 * 64", "imperial": "5/16 * 2.5"},
+    "X0052TQEH3": {"model": "T1", "sku": "Vite_T1_0516_30_2pcs", "metric": "7.9 * 76", "imperial": "5/16 * 3.0"},
+    "X0052TORFJ": {"model": "T1", "sku": "Vite_T1_0516_35_2pcs", "metric": "7.9 * 89", "imperial": "5/16 * 3.5"},
+    "X0052TLED7": {"model": "T1", "sku": "Vite_T1_0516_40_2pcs", "metric": "7.9 * 102", "imperial": "5/16 * 4.0"},
+    "X004PFCX0H": {"model": "T1", "sku": "Vite_T1_0308_10_2pcs", "metric": "9.5 * 26", "imperial": "3/8 * 1.0"},
+    "X004PFP5J3": {"model": "T1", "sku": "Vite_T1_0308_15_2pcs", "metric": "9.5 * 38", "imperial": "3/8 * 1.5"},
+    "X004PFHKB9": {"model": "T1", "sku": "Vite_T1_0308_20_2pcs", "metric": "9.5 * 51", "imperial": "3/8 * 2.0"},
+    "X004PFM3GV": {"model": "T1", "sku": "Vite_T1_0308_25_2pcs", "metric": "9.5 * 64", "imperial": "3/8 * 2.5"},
+    "X004PFCX0R": {"model": "T1", "sku": "Vite_T1_0308_30_2pcs", "metric": "9.5 * 76", "imperial": "3/8 * 3.0"},
+    "X0052TLEDH": {"model": "T1", "sku": "Vite_T1_0308_35_2pcs", "metric": "9.5 * 89", "imperial": "3/8 * 3.5"},
+    "X0052TORF9": {"model": "T1", "sku": "Vite_T1_0308_40_2pcs", "metric": "9.5 * 102", "imperial": "3/8 * 4.0"},
+    "X004PFM3H5": {"model": "T1", "sku": "Vite_T1_0716_10_2pcs", "metric": "11 * 26", "imperial": "7/16 * 1.0"},
+    "X004PFESMN": {"model": "T1", "sku": "Vite_T1_0716_15_2pcs", "metric": "11 * 38", "imperial": "7/16 * 1.5"},
+    "X004PFHMJT": {"model": "T1", "sku": "Vite_T1_0716_20_2pcs", "metric": "11 * 51", "imperial": "7/16 * 2.0"},
+    "X004PFK0RP": {"model": "T1", "sku": "Vite_T1_0716_25_2pcs", "metric": "11 * 64", "imperial": "7/16 * 2.5"},
+    "X004PFP5JN": {"model": "T1", "sku": "Vite_T1_0716_30_2pcs", "metric": "11 * 76", "imperial": "7/16 * 3.0"},
+    "X004TQAGID": {"model": "T1", "sku": "Vite_T1_0716_35_2pcs", "metric": "11 * 89", "imperial": "7/16 * 3.5"},
+    "X004TQF0P7": {"model": "T1", "sku": "Vite_T1_0716_40_2pcs", "metric": "11 * 102", "imperial": "7/16 * 4.0"},
+    "X0056G4UGT": {"model": "T1", "sku": "Vite_T1-HT_0516_20_2pcs", "metric": "7.9 * 51", "imperial": "5/16 * 2.0"},
+    "X005659SLR": {"model": "Y3", "sku": "Vite_Y3_0316_10_2pcs", "metric": "4.75 * 26", "imperial": "3/16 * 1.0"},
+    "X00565A7TT": {"model": "Y3", "sku": "Vite_Y3_0316_15_2pcs", "metric": "4.75 * 38", "imperial": "3/16 * 1.5"},
+    "X0056578L9": {"model": "Y3", "sku": "Vite_Y3_0316_20_2pcs", "metric": "4.75 * 51", "imperial": "3/16 * 2.0"},
+    "X005659NTT": {"model": "Y3", "sku": "Vite_Y3_0316_25_2pcs", "metric": "4.75 * 64", "imperial": "3/16 * 2.5"},
+    "X0056566WV": {"model": "Y3", "sku": "Vite_Y3_0316_30_2pcs", "metric": "4.75 * 76", "imperial": "3/16 * 3.0"},
+    "X005DCFU3D": {"model": "Y3", "sku": "Vite_Y3_0104_05_2pcs", "metric": "6.3 * 13", "imperial": "1/4 * 0.5"},
+    "X005657A35": {"model": "Y3", "sku": "Vite_Y3_0104_10_2pcs", "metric": "6.3 * 26", "imperial": "1/4 * 1.0"},
+    "X005659NKN": {"model": "Y3", "sku": "Vite_Y3_0104_15_2pcs", "metric": "6.3 * 38", "imperial": "1/4 * 1.5"},
+    "X00565EAWT": {"model": "Y3", "sku": "Vite_Y3_0104_20_2pcs", "metric": "6.3 * 51", "imperial": "1/4 * 2.0"},
+    "X0056567I9": {"model": "Y3", "sku": "Vite_Y3_0104_25_2pcs", "metric": "6.3 * 64", "imperial": "1/4 * 2.5"},
+    "X00565A6PJ": {"model": "Y3", "sku": "Vite_Y3_0104_30_2pcs", "metric": "6.3 * 76", "imperial": "1/4 * 3.0"},
+    "X005659QRN": {"model": "Y3", "sku": "Vite_Y3_0516_10_2pcs", "metric": "7.9 * 26", "imperial": "5/16 * 1.0"},
+    "X00565A9CT": {"model": "Y3", "sku": "Vite_Y3_0516_15_2pcs", "metric": "7.9 * 38", "imperial": "5/16 * 1.5"},
+    "X005659O6V": {"model": "Y3", "sku": "Vite_Y3_0516_20_2pcs", "metric": "7.9 * 51", "imperial": "5/16 * 2.0"},
+    "X00565F9GF": {"model": "Y3", "sku": "Vite_Y3_0516_25_2pcs", "metric": "7.9 * 64", "imperial": "5/16 * 2.5"},
+    "X00565F8YD": {"model": "Y3", "sku": "Vite_Y3_0516_30_2pcs", "metric": "7.9 * 76", "imperial": "5/16 * 3.0"},
+    "X00565F1Y5": {"model": "Y3", "sku": "Vite_Y3_0516_35_2pcs", "metric": "7.9 * 89", "imperial": "5/16 * 3.5"},
+    "X00565DU5R": {"model": "Y3", "sku": "Vite_Y3_0516_40_2pcs", "metric": "7.9 * 102", "imperial": "5/16 * 4.0"},
+    "X00565DOEJ": {"model": "Y3", "sku": "Vite_Y3_0308_10_2pcs", "metric": "9.5 * 26", "imperial": "3/8 * 1.0"},
+    "X00565BPSB": {"model": "Y3", "sku": "Vite_Y3_0308_15_2pcs", "metric": "9.5 * 38", "imperial": "3/8 * 1.5"},
+    "X00565BP3L": {"model": "Y3", "sku": "Vite_Y3_0308_20_2pcs", "metric": "9.5 * 51", "imperial": "3/8 * 2.0"},
+    "X0056578WN": {"model": "Y3", "sku": "Vite_Y3_0308_25_2pcs", "metric": "9.5 * 64", "imperial": "3/8 * 2.5"},
+    "X0056578YB": {"model": "Y3", "sku": "Vite_Y3_0308_30_2pcs", "metric": "9.5 * 76", "imperial": "3/8 * 3.0"},
+    "X0056567OD": {"model": "Y3", "sku": "Vite_Y3_0308_35_2pcs", "metric": "9.5 * 89", "imperial": "3/8 * 3.5"},
+    "X005657ACB": {"model": "Y3", "sku": "Vite_Y3_0308_40_2pcs", "metric": "9.5 * 102", "imperial": "3/8 * 4.0"},
+    "X005659NGH": {"model": "Y3", "sku": "Vite_Y3_0716_10_2pcs", "metric": "11 * 26", "imperial": "7/16 * 1.0"},
+    "X00565DOHV": {"model": "Y3", "sku": "Vite_Y3_0716_15_2pcs", "metric": "11 * 38", "imperial": "7/16 * 1.5"},
+    "X0056578N7": {"model": "Y3", "sku": "Vite_Y3_0716_20_2pcs", "metric": "11 * 51", "imperial": "7/16 * 2.0"},
+    "X00565AFQT": {"model": "Y3", "sku": "Vite_Y3_0716_25_2pcs", "metric": "11 * 64", "imperial": "7/16 * 2.5"},
+    "X00565BPAT": {"model": "Y3", "sku": "Vite_Y3_0716_30_2pcs", "metric": "11 * 76", "imperial": "7/16 * 3.0"},
+    "X00564XIAP": {"model": "Y3", "sku": "Vite_Y3_0716_35_2pcs", "metric": "11 * 89", "imperial": "7/16 * 3.5"},
+    "X00565F8ST": {"model": "Y3", "sku": "Vite_Y3_0716_40_2pcs", "metric": "11 * 102", "imperial": "7/16 * 4.0"},
+    "X005ANBNIL": {"model": "Y9", "sku": "Vite_Y9_0102_10_1pcs", "metric": "12.7 * 26", "imperial": "1/2\" * 1.0\""},
+    "X005ANBJSZ": {"model": "Y9", "sku": "Vite_Y9_0102_15_1pcs", "metric": "12.7 * 38", "imperial": "1/2\" * 1.5\""},
+    "X005ANBIIL": {"model": "Y9", "sku": "Vite_Y9_0102_20_1pcs", "metric": "12.7 * 51", "imperial": "1/2\" * 2.0\""},
+    "X005ANBJET": {"model": "Y9", "sku": "Vite_Y9_0102_25_1pcs", "metric": "12.7 * 64", "imperial": "1/2\" * 2.5\""},
+    "X005AMTK6T": {"model": "Y9", "sku": "Vite_Y9_0102_30_1pcs", "metric": "12.7 * 76", "imperial": "1/2\" * 3.0\""},
+    "X005ANBOUD": {"model": "Y9", "sku": "Vite_Y9_0102_35_1pcs", "metric": "12.7 * 89", "imperial": "1/2\" * 3.5\""},
+    "X005ANBHXH": {"model": "Y9", "sku": "Vite_Y9_0102_40_1pcs", "metric": "12.7 * 102", "imperial": "1/2\" * 4.0\""},
+    "X005AN282L": {"model": "Y9", "sku": "Vite_Y9_0916_10_1pcs", "metric": "14.29 * 26", "imperial": "9/16\" * 1.0\""},
+    "X005AMT95B": {"model": "Y9", "sku": "Vite_Y9_0916_15_1pcs", "metric": "14.29 * 38", "imperial": "9/16\" * 1.5\""},
+    "X005AMAVFX": {"model": "Y9", "sku": "Vite_Y9_0916_20_1pcs", "metric": "14.29 * 51", "imperial": "9/16\" * 2.0\""},
+    "X005AN26CD": {"model": "Y9", "sku": "Vite_Y9_0916_25_1pcs", "metric": "14.29 * 64", "imperial": "9/16\" * 2.5\""},
+    "X005AMTOC9": {"model": "Y9", "sku": "Vite_Y9_0916_30_1pcs", "metric": "14.29 * 76", "imperial": "9/16\" * 3.0\""},
+    "X005ANBPEX": {"model": "Y9", "sku": "Vite_Y9_0916_35_1pcs", "metric": "14.29 * 89", "imperial": "9/16\" * 3.5\""},
+    "X005AN27SL": {"model": "Y9", "sku": "Vite_Y9_0916_40_1pcs", "metric": "14.29 * 102", "imperial": "9/16\" * 4.0\""},
+    "X005AMTL09": {"model": "Y9", "sku": "Vite_Y9_0508_10_1pcs", "metric": "15.88 * 26", "imperial": "5/8\" * 1.0\""},
+    "X005ANBM4B": {"model": "Y9", "sku": "Vite_Y9_0508_15_1pcs", "metric": "15.88 * 38", "imperial": "5/8\" * 1.5\""},
+    "X005ANBPO3": {"model": "Y9", "sku": "Vite_Y9_0508_20_1pcs", "metric": "15.88 * 51", "imperial": "5/8\" * 2.0\""},
+    "X005AMAWNJ": {"model": "Y9", "sku": "Vite_Y9_0508_25_1pcs", "metric": "15.88 * 64", "imperial": "5/8\" * 2.5\""},
+    "X005AN25KL": {"model": "Y9", "sku": "Vite_Y9_0508_30_1pcs", "metric": "15.88 * 76", "imperial": "5/8\" * 3.0\""},
+    "X005AN26IR": {"model": "Y9", "sku": "Vite_Y9_0508_35_1pcs", "metric": "15.88 * 89", "imperial": "5/8\" * 3.5\""},
+    "X005ANUE2R": {"model": "Y9", "sku": "Vite_Y9_0508_40_1pcs", "metric": "15.88 * 102", "imperial": "5/8\" * 4.0\""},
+    "X005ANBNI1": {"model": "Y9", "sku": "Vite_Y9_0102_10_2pcs", "metric": "12.7 * 26", "imperial": "1/2\" * 1.0\""},
+    "X005AMTMZD": {"model": "Y9", "sku": "Vite_Y9_0102_15_2pcs", "metric": "12.7 * 38", "imperial": "1/2\" * 1.5\""},
+    "X005ANUD4B": {"model": "Y9", "sku": "Vite_Y9_0102_20_2pcs", "metric": "12.7 * 51", "imperial": "1/2\" * 2.0\""},
+    "X005ANBI8B": {"model": "Y9", "sku": "Vite_Y9_0102_25_2pcs", "metric": "12.7 * 64", "imperial": "1/2\" * 2.5\""},
+    "X005ANUDX7": {"model": "Y9", "sku": "Vite_Y9_0102_30_2pcs", "metric": "12.7 * 76", "imperial": "1/2\" * 3.0\""},
+    "X005AN266J": {"model": "Y9", "sku": "Vite_Y9_0102_35_2pcs", "metric": "12.7 * 89", "imperial": "1/2\" * 3.5\""},
+    "X005AMTMMV": {"model": "Y9", "sku": "Vite_Y9_0102_40_2pcs", "metric": "12.7 * 102", "imperial": "1/2\" * 4.0\""},
+    "X005ANBP8T": {"model": "Y9", "sku": "Vite_Y9_0916_10_2pcs", "metric": "14.29 * 26", "imperial": "9/16\" * 1.0\""},
+    "X005ANBK3T": {"model": "Y9", "sku": "Vite_Y9_0916_15_2pcs", "metric": "14.29 * 38", "imperial": "9/16\" * 1.5\""},
+    "X005AMT3QL": {"model": "Y9", "sku": "Vite_Y9_0916_20_2pcs", "metric": "14.29 * 51", "imperial": "9/16\" * 2.0\""},
+    "X005ANBLDX": {"model": "Y9", "sku": "Vite_Y9_0916_25_2pcs", "metric": "14.29 * 64", "imperial": "9/16\" * 2.5\""},
+    "X005AN276X": {"model": "Y9", "sku": "Vite_Y9_0916_30_2pcs", "metric": "14.29 * 76", "imperial": "9/16\" * 3.0\""},
+    "X005AN26JB": {"model": "Y9", "sku": "Vite_Y9_0916_35_2pcs", "metric": "14.29 * 89", "imperial": "9/16\" * 3.5\""},
+    "X005AMTJK1": {"model": "Y9", "sku": "Vite_Y9_0916_40_2pcs", "metric": "14.29 * 102", "imperial": "9/16\" * 4.0\""},
+    "X005ANBNMH": {"model": "Y9", "sku": "Vite_Y9_0508_10_2pcs", "metric": "15.88 * 26", "imperial": "5/8\" * 1.0\""},
+    "X005ANBO3F": {"model": "Y9", "sku": "Vite_Y9_0508_15_2pcs", "metric": "15.88 * 38", "imperial": "5/8\" * 1.5\""},
+    "X005AMTL3V": {"model": "Y9", "sku": "Vite_Y9_0508_20_2pcs", "metric": "15.88 * 51", "imperial": "5/8\" * 2.0\""},
+    "X005AMT3LL": {"model": "Y9", "sku": "Vite_Y9_0508_25_2pcs", "metric": "15.88 * 64", "imperial": "5/8\" * 2.5\""},
+    "X005ANBLS3": {"model": "Y9", "sku": "Vite_Y9_0508_30_2pcs", "metric": "15.88 * 76", "imperial": "5/8\" * 3.0\""},
+    "X005ANBPHZ": {"model": "Y9", "sku": "Vite_Y9_0508_35_2pcs", "metric": "15.88 * 89", "imperial": "5/8\" * 3.5\""},
+    "X005AMTOMJ": {"model": "Y9", "sku": "Vite_Y9_0508_40_2pcs", "metric": "15.88 * 102", "imperial": "5/8\" * 4.0\""}
+  };
 
   var VIDEO_MAX_WIDTH = 1280;
   var CAMERA_SCAN_INTERVAL = 120;
@@ -710,9 +839,47 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
   function addResult(code) {
     resultSet.add(code);
     results.push(code);
+    var info = BARCODE_DATA[code] || null;
+
     var li = document.createElement('li');
-    li.className = 'result-item';
-    li.textContent = code;
+    li.className = 'result-item' + (info ? '' : ' unmatched');
+
+    var head = document.createElement('div');
+    head.className = 'result-head';
+    var codeEl = document.createElement('span');
+    codeEl.className = 'result-code';
+    codeEl.textContent = code;
+    head.appendChild(codeEl);
+    li.appendChild(head);
+
+    var fields = document.createElement('dl');
+    fields.className = 'result-fields';
+    var rows = [
+      ['型号', info && info.model ? info.model : '—'],
+      ['SKU', info && info.sku ? info.sku : '—'],
+      ['公制', info && info.metric ? info.metric : '—'],
+      ['英制', info && info.imperial ? info.imperial : '—']
+    ];
+    for (var i = 0; i < rows.length; i++) {
+      var field = document.createElement('div');
+      field.className = 'result-field';
+      var dt = document.createElement('dt');
+      dt.textContent = rows[i][0];
+      var dd = document.createElement('dd');
+      dd.textContent = rows[i][1];
+      field.appendChild(dt);
+      field.appendChild(dd);
+      fields.appendChild(field);
+    }
+    li.appendChild(fields);
+
+    if (!info) {
+      var missing = document.createElement('div');
+      missing.className = 'result-missing';
+      missing.textContent = '未在对照表中找到该 FNSKU 的型号信息。';
+      li.appendChild(missing);
+    }
+
     els.resultList.appendChild(li);
     els.resultList.hidden = false;
     els.emptyHint.hidden = true;
