@@ -241,6 +241,22 @@
   }
   .result-note { margin: 9px 2px 0; text-align: center; color: #91a198; font-size: 12px; line-height: 1.6; }
 
+  .scan-toast {
+    position: fixed; left: 50%; top: calc(14px + env(safe-area-inset-top));
+    z-index: 80; display: flex; align-items: center; gap: 8px;
+    max-width: calc(100vw - 32px);
+    padding: 12px 18px; border-radius: 14px;
+    background: linear-gradient(135deg, var(--green-600), var(--green-800));
+    color: #fff; font-size: 14px; font-weight: 750; line-height: 1.2;
+    letter-spacing: .02em;
+    box-shadow: 0 18px 36px -14px rgba(8, 58, 43, .6);
+    opacity: 0; visibility: hidden; pointer-events: none;
+    transform: translate(-50%, -12px) scale(.96);
+    transition: opacity .18s ease, transform .18s ease, visibility .18s;
+  }
+  .scan-toast.show { opacity: 1; visibility: visible; transform: translate(-50%, 0) scale(1); }
+  .scan-toast svg { width: 18px; height: 18px; flex: none; }
+
   .foot { margin: 22px 6px 0; text-align: center; color: #91a198; font-size: 12px; line-height: 1.7; }
 
   @media (max-width: 380px) {
@@ -365,6 +381,14 @@
   <footer class="foot">
     扫描引擎：zxing-wasm（ZXing-C++）· 对照数据：亚马逊插销情况.xls · 仅 Code 128 · 识别在本机完成，不上传图片
   </footer>
+</div>
+
+<div id="scan-toast" class="scan-toast" role="status" aria-live="assertive" aria-atomic="true">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="9"/>
+    <path d="m8 12.2 2.7 2.7 5.4-5.6"/>
+  </svg>
+  <span>扫描录入成功</span>
 </div>
 
 <!--
@@ -533,7 +557,8 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     emptyHint: byId('empty-hint'),
     btnCopy: byId('btn-copy'),
     btnExport: byId('btn-export'),
-    btnClear: byId('btn-clear')
+    btnClear: byId('btn-clear'),
+    scanToast: byId('scan-toast')
   };
 
   var zxingReady = false;
@@ -554,6 +579,8 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
   var fileBusy = false;
   var lastInvalid = '';
   var lastInvalidAt = 0;
+  var audioCtx = null;
+  var scanToastTimer = 0;
 
   function clip(text, max) {
     text = String(text == null ? '' : text);
@@ -564,6 +591,63 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     try {
       if (navigator.vibrate) { navigator.vibrate(pattern); }
     } catch (err) { /* ignore */ }
+  }
+
+  function getAudioContext() {
+    if (audioCtx) { return audioCtx; }
+    var AudioCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtor) { return null; }
+    try {
+      audioCtx = new AudioCtor();
+    } catch (err) {
+      audioCtx = null;
+    }
+    return audioCtx;
+  }
+
+  function unlockAudio() {
+    var ctx = getAudioContext();
+    if (!ctx || ctx.state !== 'suspended' || typeof ctx.resume !== 'function') { return; }
+    try {
+      var pending = ctx.resume();
+      if (pending && typeof pending.catch === 'function') { pending.catch(function () {}); }
+    } catch (err) { /* ignore audio errors */ }
+  }
+
+  function playSuccessSound() {
+    var ctx = getAudioContext();
+    if (!ctx) { return; }
+    try {
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        var pending = ctx.resume();
+        if (pending && typeof pending.catch === 'function') { pending.catch(function () {}); }
+      }
+      var now = ctx.currentTime;
+      var tones = [[1046.5, 0], [1318.5, 0.1]];
+      for (var i = 0; i < tones.length; i++) {
+        var osc = ctx.createOscillator();
+        var gain = ctx.createGain();
+        var start = now + tones[i][1];
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(tones[i][0], start);
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.14, start + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.1);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.12);
+      }
+    } catch (err) { /* ignore audio errors */ }
+  }
+
+  function showSuccessToast() {
+    if (!els.scanToast) { return; }
+    els.scanToast.classList.add('show');
+    window.clearTimeout(scanToastTimer);
+    scanToastTimer = window.setTimeout(function () {
+      els.scanToast.classList.remove('show');
+    }, 1000);
   }
 
   function setStatus(text, tone) {
@@ -887,6 +971,8 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     els.resultCount.textContent = String(results.length);
     updateResultButtons();
     els.resultList.scrollTop = els.resultList.scrollHeight;
+    playSuccessSound();
+    showSuccessToast();
     vibrate(30);
   }
 
@@ -1421,6 +1507,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
   /* ---------- events ---------- */
 
   els.btnCamera.addEventListener('click', function () {
+    unlockAudio();
     if (cameraStarting || fileBusy) { return; }
     if (cameraRunning) {
       stopCamera(false);
@@ -1454,6 +1541,9 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
   els.btnCopy.addEventListener('click', function () { copyResults(); });
   els.btnExport.addEventListener('click', function () { exportResults(); });
   els.btnClear.addEventListener('click', function () { clearResults(); });
+
+  document.addEventListener('pointerdown', unlockAudio, { passive: true });
+  document.addEventListener('keydown', unlockAudio, { passive: true });
 
   window.addEventListener('beforeunload', function () {
     if (cameraStream) { stopStream(cameraStream); }
